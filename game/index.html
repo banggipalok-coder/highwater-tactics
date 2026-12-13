@@ -1003,11 +1003,19 @@ function drawNextFloodWarning() {
     const bob = Math.sin(t * 4 + x) * 2;
     ctx.fillText("▲", x * TILE + TILE / 2, py + 18 + bob);
   }
+  // v2: size the pill to the measured label and clamp it fully inside the
+  // canvas so "FLOODS NEXT" can never clip at the left/top edge.
+  ctx.font = "bold 12px sans-serif";
+  const floodLabel = "▼ FLOODS NEXT";
+  const pillW = Math.ceil(ctx.measureText(floodLabel).width) + 16;
+  const pillH = 20;
+  const pillX = Math.max(4, Math.min(6, canvas.width - pillW - 4));
+  const pillY = Math.max(3, Math.min(py + 3, canvas.height - pillH - 3));
   ctx.fillStyle = "#ff7b00";
-  ctx.beginPath(); ctx.roundRect(3, py + 3, 96, 19, 6); ctx.fill();
+  ctx.beginPath(); ctx.roundRect(pillX, pillY, pillW, pillH, 6); ctx.fill();
   ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.5; ctx.stroke();
-  ctx.fillStyle = "#fff"; ctx.font = "bold 12px sans-serif"; ctx.textAlign = "left";
-  ctx.fillText("▼ FLOODS NEXT", 8, py + 17);
+  ctx.fillStyle = "#fff"; ctx.textAlign = "left";
+  ctx.fillText(floodLabel, pillX + 8, pillY + 15);
 }
 function drawHighlights() {
   const u = activeUnit();
@@ -1059,19 +1067,21 @@ function drawUnit(u) {
   const cx = u.px + TILE / 2 + u.lungeX, by = u.py + TILE - 8 + u.lungeY;
   const t = clockMs / 1000;
   const inWater = FloodSystem.isFlooded(G, u.x, u.y);
-  // ground ring: blue = player, red = enemy
+  // ground ring: blue = player, red = enemy (v2: slightly larger footprint)
   ctx.fillStyle = u.side === "P" ? "rgba(28,109,217,.85)" : "rgba(217,59,43,.85)";
-  ctx.beginPath(); ctx.ellipse(cx, by + 2, 26, 9, 0, 0, 7); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(cx, by + 2, 30, 10, 0, 0, 7); ctx.fill();
   ctx.fillStyle = "rgba(0,0,0,.22)";
-  ctx.beginPath(); ctx.ellipse(cx, by + 1, 20, 6, 0, 0, 7); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(cx, by + 1, 23, 7, 0, 0, 7); ctx.fill();
   if (inWater) { // splash ring around a unit standing in the flood
     ctx.strokeStyle = "rgba(255,255,255,.9)"; ctx.lineWidth = 2.5;
-    ctx.beginPath(); ctx.ellipse(cx, by, 28 + Math.sin(t * 5) * 3, 10, 0, 0, 7); ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(cx, by, 32 + Math.sin(t * 5) * 3, 11, 0, 0, 7); ctx.stroke();
   }
   if (u.acted && u.side === "P") ctx.globalAlpha = 0.78;
   const bob = Math.sin(t * 3 + u.id * 1.7) * 1.2;
   const skin = "#f2c79b";
-  ctx.save(); ctx.translate(0, 5); // keep heads clear of the HP bar
+  // v2: enlarge every unit sprite ~13% around its feet so classes read at
+  // screenshot size; nudge down 2px extra so heads stay clear of the HP bar.
+  ctx.save(); ctx.translate(cx, by); ctx.scale(1.13, 1.13); ctx.translate(-cx, -by); ctx.translate(0, 7);
   const body = (color, w, h, top) => {
     ctx.fillStyle = color;
     ctx.beginPath(); ctx.roundRect(cx - w / 2, by - top - h, w, h, 7); ctx.fill();
@@ -1178,16 +1188,16 @@ function drawUnit(u) {
   }
   ctx.restore();
   ctx.globalAlpha = 1;
-  // HP bar — big and readable, clear of the unit's head
-  const bw = 54, bh = 9, bx = cx - bw / 2, byy = u.py + 1;
+  // HP bar — big and readable, clear of the unit's head (v2: wider/taller)
+  const bw = 58, bh = 10, bx = cx - bw / 2, byy = u.py + 1;
   ctx.fillStyle = "#fff"; ctx.fillRect(bx - 1.5, byy - 1.5, bw + 3, bh + 3);
   ctx.fillStyle = "#d9d9d9"; ctx.fillRect(bx, byy, bw, bh);
   const frac = Math.max(0, Math.min(1, u.dispHp / u.maxHp));
   ctx.fillStyle = frac > 0.5 ? "#2fae44" : (frac > 0.25 ? "#ffb400" : "#e33");
   ctx.fillRect(bx, byy, bw * frac, bh);
   ctx.strokeStyle = "#333"; ctx.lineWidth = 1; ctx.strokeRect(bx, byy, bw, bh);
-  ctx.fillStyle = "#222"; ctx.font = "bold 10px sans-serif"; ctx.textAlign = "center";
-  ctx.fillText(Math.ceil(Math.max(0, u.hp)) + "/" + u.maxHp, cx, byy + bh + 11);
+  ctx.fillStyle = "#222"; ctx.font = "bold 11.5px sans-serif"; ctx.textAlign = "center";
+  ctx.fillText(Math.ceil(Math.max(0, u.hp)) + "/" + u.maxHp, cx, byy + bh + 12);
   // drenched marker: a blue pill above the HP bar
   if (u.drenched) {
     ctx.font = "bold 11px sans-serif"; ctx.textAlign = "center";
@@ -1240,10 +1250,11 @@ function drawEffects() {
   for (const e of effects) {
     const k = (now - e.t0) / e.life;
     if (e.kind === "floater") {
-      const y = e.y - k * 36;
+      // v2: larger damage/heal numbers so the payoff reads in screenshots
+      const y = e.y - k * 42;
       ctx.globalAlpha = 1 - k * k;
-      ctx.font = "900 " + (e.big ? 31 : 19) + "px sans-serif"; ctx.textAlign = "center";
-      ctx.lineWidth = 6; ctx.strokeStyle = "rgba(0,0,0,.6)";
+      ctx.font = "900 " + (e.big ? 37 : 22) + "px sans-serif"; ctx.textAlign = "center";
+      ctx.lineWidth = 7; ctx.strokeStyle = "rgba(0,0,0,.6)";
       ctx.strokeText(e.text, e.x, y);
       ctx.fillStyle = e.color; ctx.fillText(e.text, e.x, y);
       ctx.globalAlpha = 1;
