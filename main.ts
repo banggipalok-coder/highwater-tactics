@@ -7,7 +7,7 @@
 // bot directory (import.meta.url / MAKEFUN_BOT_DIR), never against cwd.
 // All output is written fresh with explicit modes (dirs 0755, files 0644)
 // so the grader can read everything back.
-import { chmodSync, cpSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildDossier } from "./vendor/makefun-game.ts";
@@ -25,34 +25,77 @@ const shotsSrc = join(botDir, "screenshots");
 const gameDst = join(outDir, "game");
 const shotsDst = join(outDir, "screenshots");
 
-function ensureDir(dir: string): void {
+// Only ensure the output directory exists. NEVER chmod outDir itself:
+// in the grader /output is root-owned (0777) and this program runs as
+// user 65534, so chmod on /output throws EPERM and exits 1. mkdirSync
+// with recursive:true is a no-op when the directory already exists.
+function ensureOutDir(dir: string): void {
+  if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
+}
+
+// Create a directory WE own (inside outDir) and set its mode. Chmod is
+// safe here because we created it as the running user.
+function makeOwnedDir(dir: string): void {
   mkdirSync(dir, { recursive: true, mode: 0o755 });
   chmodSync(dir, 0o755);
 }
 
-function chmodTree(root: string): void {
-  chmodSync(root, 0o755);
-  for (const name of readdirSync(root)) {
-    const p = join(root, name);
-    const st = statSync(p);
-    if (st.isDirectory()) chmodTree(p);
-    else chmodSync(p, 0o644);
+// Manual fresh copy: walk the source tree, create each destination dir
+// 0755, and write each file's bytes fresh with mode 0644. This avoids
+// cpSync preserving read-only source modes (0555/0444) into the output.
+function copyTreeFresh(src: string, dst: string): void {
+  makeOwnedDir(dst);
+  for (const name of readdirSync(src)) {
+    const s = join(src, name);
+    const d = join(dst, name);
+    if (statSync(s).isDirectory()) {
+      copyTreeFresh(s, d);
+    } else {
+      writeFileSync(d, readFileSync(s), { mode: 0o644 });
+      chmodSync(d, 0o644);
+    }
   }
 }
 
-ensureDir(outDir);
-cpSync(gameSrc, gameDst, { recursive: true });
-cpSync(shotsSrc, shotsDst, { recursive: true });
-chmodTree(gameDst);
-chmodTree(shotsDst);
+// Pre-flight checks with named errors, so a bad bundle fails loudly
+// with the offending file instead of an opaque dossier error.
+function verifyBundle(): void {
+  const indexPath = join(gameDst, "index.html");
+  if (!existsSync(indexPath)) {
+    throw new Error("HIGHWATER_TACTICS_MISSING_INDEX: game/index.html not found in output");
+  }
+  for (const name of readdirSync(shotsDst)) {
+    const p = join(shotsDst, name);
+    const st = statSync(p);
+    if (st.isFile() && st.size > 262144) {
+      throw new Error(
+        "HIGHWATER_TACTICS_SCREENSHOT_TOO_LARGE: " + name + " is " + st.size + " bytes (max 262144)",
+      );
+    }
+  }
+}
 
-const dossier = buildDossier(outDir, {
-  text_max_bytes: 163840,
-  screenshots: { max: 4, max_bytes: 262144 },
-  game_max_files: 993,
-  game_max_bytes: 50331648,
-});
-const dossierPath = join(outDir, "dossier.json");
-writeFileSync(dossierPath, dossier, { mode: 0o644 });
-chmodSync(dossierPath, 0o644);
-console.log("dossier.json written to " + outDir + " (" + dossier.length + " bytes)");
+function main(): void {
+  ensureOutDir(outDir);
+  copyTreeFresh(gameSrc, gameDst);
+  copyTreeFresh(shotsSrc, shotsDst);
+  verifyBundle();
+
+  const dossier = buildDossier(outDir, {
+    text_max_bytes: 163840,
+    screenshots: { max: 4, max_bytes: 262144 },
+    game_max_files: 993,
+    game_max_bytes: 50331648,
+  });
+  const dossierPath = join(outDir, "dossier.json");
+  writeFileSync(dossierPath, dossier, { mode: 0o644 });
+  chmodSync(dossierPath, 0o644);
+  console.log("dossier.json written to " + outDir + " (" + dossier.length + " bytes)");
+}
+
+try {
+  main();
+} catch (err) {
+  console.error("HIGHWATER TACTICS builder failed: " + (err instanceof Error ? err.message : String(err)));
+  process.exit(1);
+}
