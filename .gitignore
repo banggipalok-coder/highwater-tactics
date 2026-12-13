@@ -1,0 +1,4 @@
+out/
+tmp-shots/
+*.tmp
+*.log
